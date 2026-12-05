@@ -20,6 +20,14 @@ test("health and interface are public and report safe configuration state", asyn
   assert.match(await page.text(), /Story generator/);
 });
 
+test("built frontend assets are served through the Worker assets binding", async () => {
+  const env = { ASSETS: { async fetch(request) { return new Response(`asset:${new URL(request.url).pathname}`, { headers: { "Content-Type": "text/javascript" } }); } } };
+  const response = await worker.fetch(request("/assets/studio.js"), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/javascript");
+  assert.equal(await response.text(), "asset:/assets/studio.js");
+});
+
 test("story API rejects missing server configuration and invalid authorization", async () => {
   assert.equal((await worker.fetch(request("/api/story", { method: "POST", body: { idea: "hi" } }), {})).status, 503);
   assert.equal((await worker.fetch(request("/api/story", { method: "POST", body: { idea: "hi" }, auth: "wrong" }), { APP_API_TOKEN: token })).status, 401);
