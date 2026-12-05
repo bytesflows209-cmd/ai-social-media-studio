@@ -1,14 +1,17 @@
 # Production deployment checklist
 
-Status reviewed on 2026-12-05 against `main` at `3d2a97a20d2deb4500708b13ffc69878dd86e506`. No production resources or secrets were changed and no deployment was attempted.
+Status reviewed on 2026-12-05 against `main` at `3d2a97a20d2deb4500708b13ffc69878dd86e506`, then updated after Cloudflare authentication. No production resources or secrets were changed and this review did not deploy.
 
 ## Current gate
 
-- [ ] Authenticate Wrangler with the intended Cloudflare account (`npx wrangler login`, then `npx wrangler whoami`). The current environment is unauthenticated, so account resources, remote migrations, configured secrets, and production routes could not be inspected.
+- [x] Wrangler is authenticated to the Cloudflare account selected by the user. `npx wrangler whoami` succeeded.
+- [ ] Create a production D1 database: authenticated inventory returned no D1 databases. The remote migration check therefore failed against the configured all-zero placeholder ID.
+- [ ] Enable R2 in the Cloudflare dashboard. Authenticated R2 inventory returned error 10042: R2 must first be enabled for this account. No bucket exists to inspect yet.
 - [ ] Replace the all-zero `d1_databases[0].database_id` in `wrangler.jsonc` with the UUID of the intended production D1 database. It is a placeholder and must not be deployed.
 - [ ] Confirm the production hostname and choose the canonical public URL. OAuth callback URLs derive their origin from the incoming request, so use that same hostname consistently for the dashboard and OAuth registrations.
 - [ ] Confirm that the chosen R2 public hostname is configured for video ingestion. Instagram must fetch the video over HTTPS; making an R2 bucket public exposes uploaded objects to anyone with their URLs.
-- [ ] Review the production secrets by name in Cloudflare. Preserve the existing `APP_API_TOKEN` and `TOKEN_ENCRYPTION_KEY`; do not replace them. Replacing the encryption key would make already stored OAuth tokens unreadable.
+- [x] Inspected production secret names. `APP_API_TOKEN` is present. `TOKEN_ENCRYPTION_KEY` and the Google/Meta OAuth credential names were not listed as secrets; verify deployed plaintext variables separately and store sensitive OAuth values as secrets. Do not overwrite or regenerate `APP_API_TOKEN`. Replacing the encryption key would make already stored OAuth tokens unreadable.
+- [ ] Inspect the deployed Worker configuration and verify its URL and variables after D1/R2 are provisioned. Wrangler reports existing production deployments, but this review did not alter them and has not established the canonical public hostname.
 
 ## Safe resource discovery and provisioning
 
@@ -20,7 +23,7 @@ npx wrangler d1 list
 npx wrangler r2 bucket list
 ```
 
-Create a resource only if the inventory confirms it is absent. These names match `wrangler.jsonc`:
+The authenticated D1 inventory is empty. R2 inventory cannot run until R2 is enabled in the dashboard. After enabling R2 and re-running both inventories, create a resource only if the inventory confirms it is absent. These names match `wrangler.jsonc`:
 
 ```sh
 npx wrangler d1 create ai-social-media-studio
@@ -88,7 +91,12 @@ Add these exact strings to the Google OAuth authorized redirect URI and Meta Val
 - `npm run deploy -- --dry-run`: passed as a local bundle/config dry run. Wrangler reported the configured bindings, including the placeholder D1 ID. This does not validate remote resources, secrets, OAuth, or live publishing.
 - Local D1 migrations: Wrangler reported no migrations to apply.
 - `npm audit`: zero reported vulnerabilities.
-- `npx wrangler whoami`: not authenticated. `npx wrangler secret list` could not inspect production state.
+- `npx wrangler whoami`: authenticated successfully.
+- `npx wrangler d1 list`: no D1 databases in the authenticated account.
+- `npx wrangler r2 bucket list`: Cloudflare error 10042; R2 must be enabled in the dashboard.
+- `npx wrangler secret list`: `APP_API_TOKEN` is present; `TOKEN_ENCRYPTION_KEY`, `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `META_APP_ID`, and `META_APP_SECRET` are not listed as secrets. This command does not inspect plaintext Worker variables.
+- `npx wrangler d1 migrations list ai-social-media-studio --remote`: fails because the configured all-zero D1 ID does not exist.
+- `npx wrangler deployments status`: an existing Worker deployment is active. This review did not change it; exact production hostname and deployed variables still need inspection.
 
 ## Final deployment sequence
 
@@ -101,4 +109,4 @@ Only after the account gate and production configuration above are complete:
 5. Deploy with `npm run deploy` only after the configuration review and authorization are complete.
 6. Smoke-check `/health`, dashboard assets, authenticated content APIs, account connection start, media upload/download, job queue, and analytics. Complete real OAuth, publishing, and analytics checks only with authorized Google/Meta accounts and platform permissions.
 
-The current deployment is blocked before step 1 by the missing Cloudflare authentication and placeholder D1 ID. No production deployment was performed.
+Production deployment is blocked by the missing D1 database, disabled R2, placeholder D1 ID, missing encryption and OAuth secrets, and unresolved production hostname/media URL. No production deployment was performed during this review.
