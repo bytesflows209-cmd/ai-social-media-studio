@@ -3,5 +3,8 @@
   "name": "ai-social-media-studio",
   "main": "src/index.js",
   "compatibility_date": "2026-12-05",
-  "workers_dev": true
+  "workers_dev": true,
+  "ai": {
+    "binding": "AI"
+  }
 }
