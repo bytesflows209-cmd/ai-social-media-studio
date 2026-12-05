@@ -1,6 +1,10 @@
 # Production deployment checklist
 
-Status reviewed on 2026-12-05 against `main` at `3d2a97a20d2deb4500708b13ffc69878dd86e506`, then updated after Cloudflare authentication. No production resources or secrets were changed and this review did not deploy.
+The video studio is local-first. D1/R2 and the social publishing stack are optional; they are not prerequisites for local generation, rendering, MP4 export, thumbnails, or the IndexedDB project library. This checklist applies only when enabling cloud features or deploying the Worker.
+
+Account findings reviewed on 2026-12-05 against the authenticated account: no D1 databases were listed; R2 was not enabled; `APP_API_TOKEN` was present in the Worker's secret list. No production resources or secrets were changed and this review did not deploy.
+
+Google Drive is a possible future backup integration only. It is not implemented and no Drive credentials or setup are required.
 
 ## Current gate
 
@@ -12,6 +16,8 @@ Status reviewed on 2026-12-05 against `main` at `3d2a97a20d2deb4500708b13ffc6987
 - [ ] Confirm that the chosen R2 public hostname is configured for video ingestion. Instagram must fetch the video over HTTPS; making an R2 bucket public exposes uploaded objects to anyone with their URLs.
 - [x] Inspected production secret names. `APP_API_TOKEN` is present. `TOKEN_ENCRYPTION_KEY` and the Google/Meta OAuth credential names were not listed as secrets; verify deployed plaintext variables separately and store sensitive OAuth values as secrets. Do not overwrite or regenerate `APP_API_TOKEN`. Replacing the encryption key would make already stored OAuth tokens unreadable.
 - [ ] Inspect the deployed Worker configuration and verify its URL and variables after D1/R2 are provisioned. Wrangler reports existing production deployments, but this review did not alter them and has not established the canonical public hostname.
+
+Until these cloud prerequisites are complete, use the dashboard's platform-specific MP4 download buttons and upload the file manually through the official platform app or creator studio. These actions do not require OAuth, D1, or R2.
 
 ## Safe resource discovery and provisioning
 
@@ -56,6 +62,8 @@ Worker bindings expected by the application:
 | `META_GRAPH_VERSION` | Plain variable | `v27.0` | Confirm supported platform API version before production |
 | `MEDIA_PUBLIC_URL` | Plain variable | Missing from Wrangler config | Set to the exact public HTTPS base URL; Instagram ingestion depends on it |
 
+The local studio should continue to function when `DB` and/or `MEDIA` are unavailable. Dashboard cloud actions are gated by `/health`; `/api/story`, `/api/scene-image`, and `/api/speech` do not depend on these storage bindings.
+
 Required Worker secrets (values must never be put in this document or source control):
 
 | Secret | Purpose |
@@ -86,9 +94,10 @@ Add these exact strings to the Google OAuth authorized redirect URI and Meta Val
 
 ## Verification completed locally
 
-- `npm test`: 22 tests passed, including the added social route and scheduled-handler coverage.
+- `npm test`: 24 tests passed, including generation with neither D1 nor R2 and clear failure when cloud upload has no R2.
 - `npm run build`: passed.
 - `npm run deploy -- --dry-run`: passed as a local bundle/config dry run. Wrangler reported the configured bindings, including the placeholder D1 ID. This does not validate remote resources, secrets, OAuth, or live publishing.
+- Dashboard local video production and the IndexedDB library do not use D1/R2. The platform-specific export buttons download MP4 files for manual upload; no cloud account is needed for that path.
 - Local D1 migrations: Wrangler reported no migrations to apply.
 - `npm audit`: zero reported vulnerabilities.
 - `npx wrangler whoami`: authenticated successfully.

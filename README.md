@@ -1,87 +1,99 @@
 # AI Social Media Studio
 
-A Cloudflare Worker app for creating Roblox story videos and managing social posts. The creator dashboard uses browser-side FFmpeg and a local IndexedDB library; account credentials, scheduled publishing jobs, and cloud MP4s use Cloudflare D1 and R2.
+A local-first studio for creating Roblox story videos. Script, image, and narration inference uses the authenticated Cloudflare Worker AI binding; scene composition, narration mixing, subtitles, WebM rendering, MP4 conversion, thumbnails, downloads, and the project library run in the browser. Projects are stored in IndexedDB on the current browser profile.
 
-## Implemented
+**D1 and R2 are optional.** Their absence does not block the studio, exports, or local library. OAuth account management, cloud MP4 backup, scheduled publishing, publishing history, and platform analytics are optional cloud features. The dashboard checks `/health`, disables unavailable cloud controls, and explains which binding needs setup.
 
-- Generate scene scripts, hooks, titles, captions, hashtags, artwork, and narration with Workers AI.
-- Render 720 × 1280 vertical videos with scene timing, cuts or crossfades, styled/positioned burned-in captions, optional user-supplied licensed music, and a JPEG thumbnail.
-- Convert WebM renders to H.264/AAC MP4 in the browser using FFmpeg WebAssembly. Keep a WebM fallback. The core is fetched on first conversion (about 31 MB); encoding can be slow or memory intensive on older devices.
-- Save generated story, artwork, narration, thumbnail, MP4, WebM, settings, job state and errors to IndexedDB on the current browser profile. Open, download and delete projects there; failed productions can be retried.
-- Save MP4s to a private R2 bucket, connect YouTube with Google OAuth and Instagram/Facebook Pages with Meta OAuth, and store OAuth tokens encrypted with AES-GCM in D1.
-- Queue immediate or scheduled YouTube Shorts, Instagram Reels, and Facebook Reels publishing. A five-minute Cron trigger processes jobs, tracks provider confirmation, reports upload progress where the provider exposes resumable progress, retries failures with backoff, and supports manual retry.
-- Fetch available video views and engagement metrics from provider APIs, retain snapshots in D1, compare available views/engagement, and generate recommendations with Workers AI.
+## Create and export videos
 
-OAuth, publishing, analytics, cloud storage and scheduling have API/UI implementation, but have **not been exercised against live Google or Meta accounts**. The Worker will return setup/permission errors until Cloudflare resources, credentials, app review and user grants are configured. No upload is marked published until a provider returns a confirmed media ID.
+1. Run the Worker and open the dashboard.
+2. Enter the existing `APP_API_TOKEN` supplied by the Worker owner.
+3. Generate the story, scene artwork, and narration. Rendering and FFmpeg WebAssembly MP4 conversion run on your device. FFmpeg's roughly 31 MB core downloads on first MP4 conversion; encoding can take several minutes and use substantial memory. A WebM fallback is retained if MP4 conversion fails.
+4. The project, source assets, status, errors, thumbnail, WebM, and MP4 are saved to browser IndexedDB. Open, retry, download, and delete projects from the local library. Clearing browser site data removes these local projects.
+5. Choose **Export for YouTube Shorts**, **Instagram Reels**, or **Facebook Reels** to download a platform-labeled MP4. Then review and upload it manually in the official platform app or creator studio. These export buttons never connect accounts or claim that a platform upload succeeded.
 
-The dashboard's generated content library is browser-local and is not synced. The Cloud media library holds uploaded MP4s only. Publishing automation schedules already-produced videos; automatic recurring story generation is not implemented. Meta/YouTube may omit some metrics or reject API access depending on app review, account type, permissions, or the platform's current metric availability.
+The output is a 720 × 1280 vertical video with configurable scene durations, cuts or crossfades, styled/positioned burned-in captions, optional user-supplied licensed background music, and a JPEG thumbnail. Check the destination platform's current upload requirements before publishing.
 
 ## Local development
 
 ```sh
 npm install
 cp .dev.vars.example .dev.vars
-# Fill in the local values described below
+# Set APP_API_TOKEN to the existing Worker token. Do not replace the production token.
 npm run dev
 ```
 
-Enter the same `APP_API_TOKEN` in the dashboard. The app currently uses one shared studio token, so it is intended for a single operator rather than multiple isolated users.
+The Worker AI binding and API token are needed for story, image, and speech generation. Local browser rendering, IndexedDB, and downloaded files do not use D1 or R2. Wrangler can run local bindings without provisioning remote databases or buckets; this repository's all-zero D1 ID is a placeholder and must never be used for a production deployment.
 
-### Cloudflare resources and secrets
+The app uses one shared API token and is intended for a single operator. Never commit `.dev.vars` or real credentials.
 
-Create the D1 database and R2 bucket in your Cloudflare account:
+## Optional cloud mode
+
+Cloud account connections and publishing require D1. Cloud MP4 backup and actual scheduled publishing require D1 and R2. If either binding is missing, the dashboard keeps local production available and disables cloud actions that depend on it.
+
+First authenticate and inventory the intended Cloudflare account. Create resources only when the inventory confirms they do not already exist:
 
 ```sh
 npx wrangler login
+npx wrangler whoami
+npx wrangler d1 list
+npx wrangler r2 bucket list
+# Only if absent:
 npx wrangler d1 create ai-social-media-studio
 npx wrangler r2 bucket create ai-social-media-studio-media
 ```
 
-Copy the D1 UUID returned by Wrangler into `wrangler.jsonc` at `d1_databases[0].database_id` (the committed all-zero UUID is only a local placeholder). Apply migrations locally with `npx wrangler d1 migrations apply ai-social-media-studio --local`, or remotely after replacing the UUID with `--remote`.
+R2 may need to be enabled in the Cloudflare dashboard before bucket commands work. This project does not require enabling paid services or creating remote resources for local video creation.
 
-For Instagram Reel ingestion, configure a public HTTPS R2 custom domain or `r2.dev` URL and set `MEDIA_PUBLIC_URL` to its base URL. Instagram fetches the selected video from that URL; the media is public to anyone who has the object URL while stored in the public bucket.
+Copy the D1 UUID into `wrangler.jsonc` at `d1_databases[0].database_id`; replace the all-zero placeholder. Then inspect and apply remote migrations:
 
-Create developer apps, then configure local `.dev.vars` or production Worker secrets:
-
-```dotenv
-APP_API_TOKEN=choose-a-long-random-token
-TOKEN_ENCRYPTION_KEY=64-hex-characters-generated-randomly
-YOUTUBE_CLIENT_ID=your-google-oauth-client-id
-YOUTUBE_CLIENT_SECRET=your-google-oauth-client-secret
-META_APP_ID=your-meta-app-id
-META_APP_SECRET=your-meta-app-secret
-MEDIA_PUBLIC_URL=https://your-public-media-domain
+```sh
+npx wrangler d1 migrations list ai-social-media-studio --remote
+npx wrangler d1 migrations apply ai-social-media-studio --remote
 ```
 
-Generate an encryption key with `openssl rand -hex 32`. Never commit `.dev.vars` or real credentials. For production, set secrets with `npx wrangler secret put APP_API_TOKEN`, `TOKEN_ENCRYPTION_KEY`, `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `META_APP_ID`, and `META_APP_SECRET`; configure `MEDIA_PUBLIC_URL` as a Worker variable.
+For Instagram video ingestion, configure an HTTPS public R2 custom domain and set `MEDIA_PUBLIC_URL` to its base URL. A publicly accessible bucket exposes uploaded object URLs; keep this feature off unless that tradeoff is acceptable.
 
-Register the exact OAuth callback URLs for your deployed Worker in both developer consoles:
+The optional integrations use these Worker secrets (values must stay out of source control):
 
-- `https://YOUR-WORKER/api/social/callback?provider=youtube`
-- `https://YOUR-WORKER/api/social/callback?provider=meta`
+| Secret | Purpose |
+| --- | --- |
+| `APP_API_TOKEN` | Existing shared dashboard/API authentication token. Preserve its current value. |
+| `TOKEN_ENCRYPTION_KEY` | 32-byte AES-GCM key encoded as exactly 64 hexadecimal characters for OAuth tokens stored in D1. |
+| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | Google OAuth client for YouTube |
+| `META_APP_ID`, `META_APP_SECRET` | Meta OAuth app for Facebook Pages and Instagram professional accounts |
 
-Enable the YouTube Data API and configure the Google OAuth consent screen/client. The Meta app needs Facebook Login, Instagram API/Graph API, and permissions for managed Pages, publishing, and insights. Meta Advanced Access/App Review and Google OAuth verification may be required before real users can connect or publish. Users must grant the requested access, and Instagram publishing requires an eligible professional account linked to a managed Page for this integration.
+Keep the same `TOKEN_ENCRYPTION_KEY` while encrypted account records exist. Add only missing OAuth values supplied by the account owner. `MEDIA_PUBLIC_URL` is a non-secret Worker variable.
 
-## Run and deploy
+OAuth callbacks are derived from the request origin. Register the exact production hostname with both providers:
+
+```text
+https://<production-host>/api/social/callback?provider=youtube
+https://<production-host>/api/social/callback?provider=meta
+```
+
+Google OAuth consent setup, YouTube Data API enablement, Meta app review/Advanced Access, eligible managed Pages, linked Instagram professional accounts, and user grants may be required. Platform APIs can restrict publishing and analytics. The dashboard marks a post published only after provider confirmation.
+
+## Publishing options
+
+- **Available without cloud setup:** download a platform-labeled MP4 and upload it manually through YouTube Studio/YouTube, Instagram, or Facebook. Review the result and set caption, audience, and visibility on the platform.
+- **Optional cloud publishing:** connect approved accounts, upload the MP4 to R2, and queue immediate or scheduled jobs through the Worker. A five-minute Cron trigger processes jobs, reports provider-confirmed status, and retries eligible failures.
+- **Future idea only:** Google Drive could be evaluated later as an optional backup destination. Drive support is not implemented, has no configuration or credential requirement, and is not part of the current workflow.
+
+## Verification and deployment
 
 ```sh
 npm test
 npm run build
 npm run deploy -- --dry-run
-npm run deploy
 ```
 
-The build bundles the dashboard and FFmpeg worker with Vite; Wrangler serves `dist/`. The D1 migration files are in `migrations/`. Do not deploy with the D1 placeholder UUID or before creating the R2 bucket and setting required secrets/variables.
+The dry run checks the local bundle and Wrangler configuration, not remote resources, credentials, OAuth, or live platform publishing. Read [DEPLOYMENT_CHECKLIST.md](DEPLOYMENT_CHECKLIST.md) before any cloud setup or production deployment. Do not deploy with the placeholder D1 UUID.
 
 ## API overview
 
-All `/api/story`, `/api/scene-image`, `/api/speech`, and `/api/social/*` routes except the one-time OAuth callback require `Authorization: Bearer <APP_API_TOKEN>`.
+Content generation routes and social API routes (except the one-time OAuth callback) require `Authorization: Bearer <APP_API_TOKEN>`.
 
-- `GET /health`
-- `POST /api/story`, `POST /api/scene-image`, `POST /api/speech`
-- `POST /api/social/connect`, `GET /api/social/callback`
-- `GET/DELETE /api/social/accounts`, `GET/POST/DELETE /api/social/media`
-- `GET/POST /api/social/jobs`, `POST /api/social/jobs/:id/retry`
-- `GET /api/social/analytics`, `POST /api/social/analytics/sync`, `POST /api/social/analytics/recommendations`
-
-The scheduled handler runs every five minutes. Provider API limits, permissions, content policy, and processing delays still apply. Check job status and errors in the dashboard after connecting a real account.
+- `GET /health` reports AI, asset, D1, and R2 binding availability.
+- `POST /api/story`, `POST /api/scene-image`, `POST /api/speech` generate production assets without D1/R2.
+- `/api/social/*` provides optional OAuth, cloud media, queue, retry, and analytics APIs when their bindings and platform permissions are configured.

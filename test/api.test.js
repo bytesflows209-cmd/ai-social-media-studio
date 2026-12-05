@@ -29,6 +29,38 @@ test("social account and publishing APIs require authentication and configured D
   assert.match((await json(setup)).error, /D1 binding DB/);
 });
 
+test("story, image, and narration generation work without D1 or R2 bindings", async () => {
+  const script = { title: "Local first", scenes: [{ scene: 1, visual: "A bright obby", voiceover: "Let's go" }] };
+  const imageBytes = Uint8Array.from([255, 216, 255, 217]);
+  const audioBytes = Uint8Array.from([73, 68, 51, 1]);
+  const AI = { async run(model) {
+    if (model.includes("gemma")) return { response: JSON.stringify(script) };
+    if (model.includes("flux")) return { image: btoa(String.fromCharCode(...imageBytes)) };
+    return new Response(audioBytes, { headers: { "Content-Type": "audio/mpeg" } });
+  } };
+  const env = { APP_API_TOKEN: token, AI };
+  const story = await worker.fetch(request("/api/story", { method: "POST", body: { idea: "A secret obby" } }), env);
+  assert.equal(story.status, 200);
+  assert.deepEqual((await json(story)).script, script);
+  const image = await worker.fetch(request("/api/scene-image", { method: "POST", body: { prompt: "A bright obby" } }), env);
+  assert.equal(image.status, 200);
+  assert.deepEqual(new Uint8Array(await image.arrayBuffer()), imageBytes);
+  const speech = await worker.fetch(request("/api/speech", { method: "POST", body: { text: "Let's go" } }), env);
+  assert.equal(speech.status, 200);
+  assert.deepEqual(new Uint8Array(await speech.arrayBuffer()), audioBytes);
+});
+
+test("cloud media upload reports missing R2 while local production remains independent", async () => {
+  const DB = { prepare() { return { bind() { return { async run() { return { meta: { changes: 1 } }; } }; } }; } };
+  const media = new Uint8Array(1024).fill(1);
+  const upload = new Request("https://studio.example/api/social/media", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "video/mp4", "Content-Length": String(media.length) }, body: media });
+  const response = await worker.fetch(upload, { APP_API_TOKEN: token, DB });
+  assert.equal(response.status, 503);
+  assert.match((await json(response)).error, /R2 binding MEDIA/);
+  const health = await worker.fetch(request("/health"), { DB });
+  assert.deepEqual((await json(health)).configured, { apiToken: false, workersAI: false, assets: false, database: true, mediaStorage: false });
+});
+
 test("social OAuth does not accept unsupported providers", async () => {
   const response = await worker.fetch(request("/api/social/connect", { method: "POST", body: { provider: "unsupported" } }), { APP_API_TOKEN: token, DB: { prepare() { assert.fail("DB must not be used for invalid provider"); } } });
   assert.equal(response.status, 400);

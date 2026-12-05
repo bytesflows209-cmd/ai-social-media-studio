@@ -10,6 +10,7 @@ let latestVideoUrl;
 let retrySource;
 const libraryUrls = [];
 const assetUrls = [];
+let cloudCapabilities = { checked: false, database: false, mediaStorage: false };
 
 function status(message, kind = "") {
   $("status").textContent = message;
@@ -205,6 +206,23 @@ function saveDownload(link, blob, name) {
   if (link.dataset.url) URL.revokeObjectURL(link.dataset.url);
   const url = URL.createObjectURL(blob); link.href = url; link.download = name; link.dataset.url = url;
 }
+function setPlatformExportsEnabled(enabled) {
+  document.querySelectorAll("[data-export-platform]").forEach((button) => { button.disabled = !enabled; });
+}
+function exportForPlatform(platform) {
+  if (!activeRecord?.video) {
+    $("exportStatus").textContent = "Finish MP4 export or open an MP4 project from your local library first.";
+    return;
+  }
+  const safeTitle = (activeRecord.title || "roblox-story").normalize("NFKD").replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "roblox-story";
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(activeRecord.video);
+  link.download = `${safeTitle}-${platform}.mp4`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+  const platformName = { youtube: "YouTube Studio", instagram: "Instagram", facebook: "Facebook" }[platform];
+  $("exportStatus").textContent = `Downloaded ${link.download}. Open ${platformName} and upload the MP4 manually.`;
+}
 async function renderLibrary() {
   const host = $("library");
   try {
@@ -264,7 +282,7 @@ $("library").addEventListener("click", async (event) => {
       window.scrollTo({ top: 0, behavior: "smooth" }); $("form").requestSubmit(); return;
     }
     if (target.dataset.download) { const blob = record.video || record.webm; const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${record.title || "story"}.${record.video ? "mp4" : "webm"}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); return; }
-    if (record.script) showStory(record.script); activeRecord = record; renderAssetDownloads(record);
+    if (record.script) showStory(record.script); activeRecord = record; setPlatformExportsEnabled(Boolean(record.video)); renderAssetDownloads(record);
     if (record.script || record.assets?.length) $("videoOut").classList.remove("hidden");
     if (record.video || record.webm) {
       const blob = record.video || record.webm; const url = URL.createObjectURL(blob);
@@ -284,7 +302,7 @@ $("form").addEventListener("submit", async (event) => {
   const inputs = retrySource?.inputs || { idea: $("idea").value, audience: $("audience").value, duration_seconds: Number($("duration").value), language: $("language").value, voice: $("voice").value, settings };
   retrySource = null;
   const record = { id: crypto.randomUUID(), createdAt: Date.now(), updatedAt: Date.now(), status: "generating", inputs, script: null, assets: [], thumbnail: null, webm: null, video: null, music: musicFile, settings, error: null };
-  activeRecord = record;
+  activeRecord = record; setPlatformExportsEnabled(false);
   try {
     await persistQuietly(record);
     status("Generating story…"); $("progress").value = 3;
@@ -314,7 +332,7 @@ $("form").addEventListener("submit", async (event) => {
     status("Preparing MP4 export…"); const mp4 = await convertToMp4(webm); record.video = mp4; record.status = "completed";
     record.updatedAt = Date.now(); await persistQuietly(record);
     if (latestVideoUrl) URL.revokeObjectURL(latestVideoUrl);
-    latestVideoUrl = URL.createObjectURL(mp4); $("video").src = latestVideoUrl;
+    latestVideoUrl = URL.createObjectURL(mp4); $("video").src = latestVideoUrl; setPlatformExportsEnabled(true);
     saveDownload($("download"), mp4, `${record.title}.mp4`); $("download").textContent = "Download MP4"; saveDownload($("webmDownload"), webm, `${record.title}.webm`);
     $("thumbnail").src = URL.createObjectURL(record.thumbnail); saveDownload($("thumbnailDownload"), record.thumbnail, `${record.title}-thumbnail.jpg`);
     $("videoOut").classList.remove("hidden"); $("progress").value = 100;
@@ -342,6 +360,43 @@ function socialStatus(message, kind = "") {
 function analyticsStatus(message, kind = "") {
   $("analyticsStatus").textContent = message; $("analyticsStatus").className = `status ${kind}`;
 }
+async function checkCloudCapabilities() {
+  const banner = $("cloudSetup");
+  const setCloudControls = (database, mediaStorage) => {
+    cloudCapabilities = { checked: true, database, mediaStorage };
+    $("connectYoutube").disabled = !database;
+    $("connectMeta").disabled = !database;
+    $("refreshSocial").disabled = !database;
+    $("uploadCurrent").disabled = !database || !mediaStorage;
+    $("publishForm").querySelectorAll("input,select,textarea,button").forEach((control) => { control.disabled = !database || !mediaStorage; });
+    $("syncAnalytics").disabled = !database;
+    $("getRecommendations").disabled = !database;
+  };
+  try {
+    const response = await fetch("/health", { cache: "no-store" });
+    if (!response.ok) throw new Error(`Health check failed (${response.status}).`);
+    const health = await response.json();
+    const configured = health.configured || {};
+    const database = Boolean(configured.database);
+    const mediaStorage = Boolean(configured.mediaStorage);
+    setCloudControls(database, mediaStorage);
+    if (!database) {
+      banner.textContent = "Cloud accounts, publishing, and analytics are disabled because D1 is not configured. Story creation, browser rendering, MP4 export, and the local IndexedDB library are available independently.";
+      banner.className = "status error";
+    } else if (!mediaStorage) {
+      banner.textContent = "D1 is available, but R2 media storage is not. Account management and history can load; cloud video upload and scheduled publishing are disabled. Local production and exports remain available.";
+      banner.className = "status error";
+    } else {
+      banner.textContent = "Cloud storage and publishing services are available. You can still create and export videos locally.";
+      banner.className = "status success";
+    }
+    if (database && $("token").value) await loadSocialData();
+  } catch (error) {
+    setCloudControls(false, false);
+    banner.textContent = `Cloud setup status could not be checked (${error.message}). Cloud controls are disabled; local production and the IndexedDB library remain available.`;
+    banner.className = "status error";
+  }
+}
 async function socialRequest(path, options = {}) {
   const response = await fetch(path, { ...options, headers: { Authorization: `Bearer ${$("token").value}`, ...(options.body instanceof Blob ? { "Content-Type": options.body.type || "application/octet-stream" } : {}), ...(options.headers || {}) } });
   if (!response.ok) { let message = `Request failed (${response.status})`; try { message = (await response.json()).error || message; } catch { /* download response */ } throw new Error(message); }
@@ -361,6 +416,7 @@ async function connectSocial(provider) {
 function triggerDownload(url, name) { const link = document.createElement("a"); link.href = url; link.download = name; link.click(); }
 async function loadSocialData() {
   if (!$("token").value) return;
+  if (!cloudCapabilities.database) { socialStatus("Cloud account and publishing storage are unavailable. Local video production is unaffected.", "error"); return; }
   try {
     const [accountsResponse, mediaResponse, jobsResponse] = await Promise.all([
       socialRequest("/api/social/accounts"), socialRequest("/api/social/media"), socialRequest("/api/social/jobs"),
@@ -415,7 +471,11 @@ $("connectYoutube").addEventListener("click", () => connectSocial("youtube"));
 $("connectMeta").addEventListener("click", () => connectSocial("instagram"));
 $("refreshSocial").addEventListener("click", loadSocialData);
 $("token").addEventListener("change", loadSocialData);
+document.querySelectorAll("[data-export-platform]").forEach((button) => {
+  button.addEventListener("click", () => exportForPlatform(button.dataset.exportPlatform));
+});
 $("uploadCurrent").addEventListener("click", async () => {
+  if (!cloudCapabilities.database || !cloudCapabilities.mediaStorage) { socialStatus("Cloud upload requires configured D1 and R2 bindings. Download and publish the MP4 manually instead.", "error"); return; }
   if (!activeRecord?.video) { socialStatus("Generate or open a project with an MP4 first.", "error"); return; }
   try {
     const media = await uploadBlob(activeRecord.video, activeRecord.title || "Roblox story");
@@ -461,3 +521,4 @@ $("getRecommendations").addEventListener("click", async () => {
   try { const response = await socialRequest("/api/social/analytics/recommendations", { method: "POST" }); const data = await response.json(); $("recommendations").textContent = data.recommendations; analyticsStatus("Recommendation generated from saved metrics.", "success"); }
   catch (error) { analyticsStatus(error.message, "error"); }
 });
+void checkCloudCapabilities();
