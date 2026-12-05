@@ -7,11 +7,12 @@ A Cloudflare Worker application for creating Roblox story scripts, scene images,
 - Generate original scene-by-scene stories, hooks, captions, hashtags, titles, and descriptions with configurable audience, duration, and language.
 - Generate a scene image for every script scene with Workers AI.
 - Generate MP3 narration per scene with Cloudflare Workers AI Deepgram Aura.
-- Render a vertical 720 × 1280 video in the browser with narration and scene captions; download as WebM.
-- Show generation progress and API/model errors.
-- Keep the API token in the browser tab and require `Authorization: Bearer <APP_API_TOKEN>` for generation endpoints.
+- Render 720 × 1280 vertical video with narration, optional user supplied licensed music, cut or crossfade transitions, and configurable captions.
+- Convert WebM renders to MP4 with FFmpeg WebAssembly in the browser, provide a WebM fallback, and generate a downloadable JPEG thumbnail.
+- Save the story, scene images, narration, exports, job status, and failure reason in a local IndexedDB library. Users can view, download, retry failed production, or delete projects.
+- Keep API tokens in the browser tab and require `Authorization: Bearer <APP_API_TOKEN>` for generation endpoints.
 
-The current renderer exports WebM in browsers that support `MediaRecorder` and WebM encoding. It does not yet create MP4, add music, store a media library, schedule production, or publish to social platforms. No platform upload is simulated. Those features require additional implementation and, for publishing, approved platform apps, OAuth credentials, and granted account permissions.
+Media-library records live only in the current browser profile; they are not synchronized or backed up. MP4 export downloads the FFmpeg WebAssembly core (about 31 MB) on first use and can be slow or memory intensive on phones and older devices. If conversion fails, the rendered WebM is retained for download. No platform upload is simulated. OAuth, platform publishing, server-side persistent media storage, scheduling, and platform analytics still need implementation and, for publishing, approved platform apps and granted account permissions.
 
 ## Local development
 
@@ -51,7 +52,7 @@ Tests mock the Workers AI binding and do not require account credentials or incu
 3. Deploy: `npm run deploy`.
 4. Verify `/health`, visit the Worker URL, and enter the same token in the dashboard.
 
-Wrangler serves `public/` through its assets binding. Workers AI is bound as `AI`. The account must have access to the configured text, image, and speech models; model usage may be subject to current account limits and charges.
+Wrangler serves the Vite build in `dist/` through its assets binding. Workers AI is bound as `AI`. The account must have access to the configured text, image, and speech models; model usage may be subject to current account limits and charges.
 
 ## Platform integrations and credentials
 
