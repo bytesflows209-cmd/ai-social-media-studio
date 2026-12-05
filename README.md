@@ -1,47 +1,60 @@
 # AI Social Media Studio
 
-Cloudflare Worker foundation for a cloud-hosted social media automation system.
+A Cloudflare Worker application for creating Roblox story scripts, scene images, narration, and 9:16 captioned videos. The hosted dashboard lives in `public/`; generation requests run through authenticated Worker APIs and Workers AI. Browser rendering keeps the video encoding workload on the creator's device.
 
-This app generates short Roblox-style story scripts and scene images with Cloudflare Workers AI. It serves a small browser interface at `/` and authenticated JSON APIs.
+## Current capabilities
+
+- Generate original scene-by-scene stories, hooks, captions, hashtags, titles, and descriptions with configurable audience, duration, and language.
+- Generate a scene image for every script scene with Workers AI.
+- Generate MP3 narration per scene with Cloudflare Workers AI Deepgram Aura.
+- Render a vertical 720 × 1280 video in the browser with narration and scene captions; download as WebM.
+- Show generation progress and API/model errors.
+- Keep the API token in the browser tab and require `Authorization: Bearer <APP_API_TOKEN>` for generation endpoints.
+
+The current renderer exports WebM in browsers that support `MediaRecorder` and WebM encoding. It does not yet create MP4, add music, store a media library, schedule production, or publish to social platforms. No platform upload is simulated. Those features require additional implementation and, for publishing, approved platform apps, OAuth credentials, and granted account permissions.
 
 ## Local development
 
 ```sh
 npm install
+cp .dev.vars.example .dev.vars
+# Edit .dev.vars and set a strong random APP_API_TOKEN
 npm run dev
 ```
 
-The UI opens at `http://localhost:8787`. Configure a local secret in `.dev.vars` (never commit it):
-
-```dotenv
-APP_API_TOKEN=replace-with-a-long-random-local-token
-```
-
-Enter the same token in the UI. API requests use `Authorization: Bearer <token>`.
+Open `http://localhost:8787`. The configured token is entered in the dashboard and is not saved to local storage.
 
 ## API
 
-- `GET /health` — service and configuration status.
-- `POST /api/story` — JSON `{ "idea": "...", "audience": "...", "duration_seconds": 45 }`.
-- `POST /api/scene-image` — JSON `{ "prompt": "..." }`; returns a JPEG image.
+All generation routes require a configured `APP_API_TOKEN` and a bearer token.
 
-Both generation endpoints require the bearer token. Errors are returned as JSON `{ "ok": false, "error": "..." }` with an appropriate HTTP status.
+- `GET /health` — safe service and binding status.
+- `POST /api/story` — `{ "idea": "...", "audience": "...", "duration_seconds": 45, "language": "English" }`.
+- `POST /api/scene-image` — `{ "prompt": "..." }`; responds with JPEG bytes.
+- `POST /api/speech` — `{ "text": "...", "speaker": "athena" }`; responds with MPEG audio bytes.
 
-## Tests
+JSON API errors use `{ "ok": false, "error": "..." }`. Requests have a 12 KB JSON body limit. Provider details are not returned to clients.
+
+## Tests and build
 
 ```sh
 npm test
+npm run deploy -- --dry-run
 ```
 
-Tests use mocked Workers AI and do not require credentials or incur provider charges.
+Tests mock the Workers AI binding and do not require account credentials or incur model usage. A deploy dry run validates Worker bundling and assets without deploying.
 
-## Cloudflare deployment
+## Cloudflare setup
 
-1. Install dependencies and authenticate Wrangler with `npx wrangler login` (or provide a Cloudflare API token with Worker deployment permissions in your CI environment).
-2. Set the production API token as a Worker secret: `npx wrangler secret put APP_API_TOKEN`.
-3. Deploy with `npm run deploy`.
-4. Verify `/health`, then open `/` and enter the configured API token.
+1. Install dependencies, then authenticate Wrangler: `npx wrangler login`.
+2. Configure Workers AI access for the account and set the production token: `npx wrangler secret put APP_API_TOKEN`.
+3. Deploy: `npm run deploy`.
+4. Verify `/health`, visit the Worker URL, and enter the same token in the dashboard.
 
-Workers AI is bound in `wrangler.jsonc`; the account must have Workers AI available. Cloudflare authorization is account-specific and cannot be completed from this workspace. Run `wrangler login` yourself and approve its browser prompt, or configure credentials in your deployment environment. No deployment has been performed here.
+Wrangler serves `public/` through its assets binding. Workers AI is bound as `AI`. The account must have access to the configured text, image, and speech models; model usage may be subject to current account limits and charges.
 
-Never commit API keys, access tokens, `.dev.vars`, or OAuth client secrets.
+## Platform integrations and credentials
+
+YouTube, Instagram, and Facebook publishing require platform developer applications, app review where applicable, user authorization, and permissions accepted by each platform. No API can publish until those account-specific approvals and credentials exist. Do not paste OAuth secrets into source code. The repository does not yet implement OAuth, encrypted token storage, upload queues, scheduled publishing, or analytics. These remain implementation work; see the dashboard notice before treating this as a publishing system.
+
+Never commit API keys, OAuth credentials, `.dev.vars`, or access tokens.
