@@ -14,7 +14,7 @@ const json = response => response.json();
 test("health and interface are public and report safe configuration state", async () => {
   const health = await worker.fetch(request("/health"), { APP_API_TOKEN: token, AI: { run() {} } });
   assert.equal(health.status, 200);
-  assert.deepEqual((await json(health)).configured, { apiToken: true, workersAI: true });
+  assert.deepEqual((await json(health)).configured, { apiToken: true, workersAI: true, assets: false });
   const page = await worker.fetch(request("/"), {});
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Story generator/);
@@ -60,6 +60,35 @@ test("story API generates parsed scene script through Workers AI", async () => {
   assert.equal(response.status, 200);
   assert.equal(seenModel, "@cf/google/gemma-4-26b-a4b-it");
   assert.deepEqual((await json(response)).script, script);
+});
+
+test("story API passes requested language to the model", async () => {
+  const env = { APP_API_TOKEN: token, AI: { async run(_model, input) { assert.match(input.messages[1].content, /Write all story text in: Spanish/); return { response: JSON.stringify({ title: "Hola", scenes: [] }) }; } } };
+  const response = await worker.fetch(request("/api/story", { method: "POST", body: { idea: "Una historia", language: "Spanish" } }), env);
+  assert.equal(response.status, 200);
+});
+
+test("speech API returns real model audio as an MPEG stream", async () => {
+  let seenModel;
+  let seenInput;
+  const audio = new Uint8Array([73, 68, 51, 1, 2, 3]);
+  const env = { APP_API_TOKEN: token, AI: { async run(model, input, options) { seenModel = model; seenInput = { input, options }; return new Response(audio, { headers: { "Content-Type": "audio/mpeg" } }); } } };
+  const response = await worker.fetch(request("/api/speech", { method: "POST", body: { text: "Hello, world", speaker: "athena" } }), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "audio/mpeg");
+  assert.equal(seenModel, "@cf/deepgram/aura-1");
+  assert.deepEqual(seenInput.input, { text: "Hello, world", speaker: "athena", encoding: "mp3" });
+  assert.deepEqual(seenInput.options, { returnRawResponse: true });
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), audio);
+});
+
+test("speech API validates authorization, input size, and voice before inference", async () => {
+  let calls = 0;
+  const env = { APP_API_TOKEN: token, AI: { async run() { calls++; return new Response("audio"); } } };
+  assert.equal((await worker.fetch(request("/api/speech", { method: "POST", body: { text: "Hi" }, auth: "wrong" }), env)).status, 401);
+  assert.equal((await worker.fetch(request("/api/speech", { method: "POST", body: { text: "Hi", speaker: "unknown" } }), env)).status, 400);
+  assert.equal((await worker.fetch(request("/api/speech", { method: "POST", body: { text: "x".repeat(5001) } }), env)).status, 400);
+  assert.equal(calls, 0);
 });
 
 test("story API returns clear provider and malformed model-output errors", async () => {
