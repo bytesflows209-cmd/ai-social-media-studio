@@ -14,10 +14,73 @@ const json = response => response.json();
 test("health and interface are public and report safe configuration state", async () => {
   const health = await worker.fetch(request("/health"), { APP_API_TOKEN: token, AI: { run() {} } });
   assert.equal(health.status, 200);
-  assert.deepEqual((await json(health)).configured, { apiToken: true, workersAI: true, assets: false });
+  assert.deepEqual((await json(health)).configured, { apiToken: true, workersAI: true, assets: false, database: false, mediaStorage: false });
   const page = await worker.fetch(request("/"), {});
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Story generator/);
+});
+
+test("social account and publishing APIs require authentication and configured D1", async () => {
+  const path = "/api/social/accounts";
+  const denied = await worker.fetch(request(path, { auth: "wrong" }), { APP_API_TOKEN: token });
+  assert.equal(denied.status, 401);
+  const setup = await worker.fetch(request(path), { APP_API_TOKEN: token });
+  assert.equal(setup.status, 503);
+  assert.match((await json(setup)).error, /D1 binding DB/);
+});
+
+test("social OAuth does not accept unsupported providers", async () => {
+  const response = await worker.fetch(request("/api/social/connect", { method: "POST", body: { provider: "unsupported" } }), { APP_API_TOKEN: token, DB: { prepare() { assert.fail("DB must not be used for invalid provider"); } } });
+  assert.equal(response.status, 400);
+});
+
+test("YouTube OAuth setup creates expiring state and returns official consent URL", async () => {
+  const statements = [];
+  const DB = { prepare(sql) { return { bind(...values) { return { async run() { statements.push({ sql, values }); return { meta: { changes: 1 } }; } }; } }; } };
+  const env = { APP_API_TOKEN: token, YOUTUBE_CLIENT_ID: "client.apps.googleusercontent.com", YOUTUBE_CLIENT_SECRET: "test-client-secret", DB };
+  const response = await worker.fetch(request("/api/social/connect", { method: "POST", body: { provider: "youtube" } }), env);
+  assert.equal(response.status, 200);
+  const result = await json(response); const authorization = new URL(result.authorization_url);
+  assert.equal(authorization.origin, "https://accounts.google.com");
+  assert.match(authorization.searchParams.get("scope"), /youtube\.upload/);
+  assert.ok(authorization.searchParams.get("state"));
+  assert.equal(statements.length, 1);
+  assert.match(statements[0].sql, /INSERT INTO oauth_states/);
+  assert.equal(statements[0].values[1], "youtube");
+});
+
+test("cloud media upload requires MP4 and records stored objects", async () => {
+  let storedQuery; let storedObject;
+  const DB = { prepare(sql) { return { bind(...values) { return { async run() { storedQuery = { sql, values }; return { meta: { changes: 1 } }; } }; } }; } };
+  const MEDIA = { async put(key, body, options) { storedObject = { key, bytes: await new Response(body).arrayBuffer(), options }; }, async delete() {} };
+  const env = { APP_API_TOKEN: token, DB, MEDIA };
+  const bad = await worker.fetch(request("/api/social/media", { method: "POST", body: { title: "bad" } }), env);
+  assert.equal(bad.status, 415);
+  const bytes = new Uint8Array(2048).fill(7);
+  const upload = new Request("https://studio.example/api/social/media", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "video/mp4", "Content-Length": String(bytes.length), "X-Media-Title": "Test story" }, body: bytes });
+  const response = await worker.fetch(upload, env);
+  assert.equal(response.status, 201);
+  const media = (await json(response)).media;
+  assert.equal(media.title, "Test story");
+  assert.equal(storedObject.key, `videos/${media.id}.mp4`);
+  assert.equal(storedObject.bytes.byteLength, bytes.length);
+  assert.match(storedQuery.sql, /INSERT INTO media_assets/);
+});
+
+test("publish scheduling requires a connected matching platform account and stored media", async () => {
+  const inserted = [];
+  const DB = { prepare(sql) { return { bind(...values) { return {
+    async first() { if (sql.includes("social_accounts")) return { id: values[0] }; if (sql.includes("media_assets")) return { id: values[0] }; return null; },
+    async run() { inserted.push({ sql, values }); return { meta: { changes: 1 } }; },
+  }; } }; } };
+  const env = { APP_API_TOKEN: token, DB, MEDIA: { put() {} } };
+  const invalid = await worker.fetch(request("/api/social/jobs", { method: "POST", body: { provider: "unknown", title: "Hi", account_id: "a", media_id: "m" } }), env);
+  assert.equal(invalid.status, 400);
+  const response = await worker.fetch(request("/api/social/jobs", { method: "POST", body: { provider: "youtube", title: "A story", account_id: "account-1", media_id: "media-1" } }), env);
+  assert.equal(response.status, 201);
+  assert.equal((await json(response)).job.status, "queued");
+  assert.equal(inserted.length, 1);
+  assert.match(inserted[0].sql, /INSERT INTO publish_jobs/);
 });
 
 test("built frontend assets are served through the Worker assets binding", async () => {
