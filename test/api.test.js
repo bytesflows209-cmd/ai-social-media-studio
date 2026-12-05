@@ -83,6 +83,40 @@ test("publish scheduling requires a connected matching platform account and stor
   assert.match(inserted[0].sql, /INSERT INTO publish_jobs/);
 });
 
+test("social library, publishing history, retry, analytics, and destructive routes dispatch safely", async () => {
+  const MEDIA = { async put() {}, async get() { return { body: new Uint8Array([1, 2, 3]) }; }, async delete() {} };
+  const DB = { prepare(sql) { const statement = {
+    async all() { return { results: [] }; },
+    async first() {
+      if (sql.includes("object_key,title,mime_type")) return { object_key: "videos/test.mp4", title: "A story", mime_type: "video/mp4", size_bytes: 3 };
+      if (sql.includes("SELECT object_key FROM media_assets")) return { object_key: "videos/test.mp4" };
+      if (sql.includes("COUNT(*)")) return { total: 0 };
+      return null;
+    },
+    async run() { return { meta: { changes: sql.includes("UPDATE publish_jobs SET status='queued'") ? 0 : 1 } }; },
+  }; return { ...statement, bind() { return statement; } }; } };
+  const env = { APP_API_TOKEN: token, DB, MEDIA };
+  for (const path of ["/api/social/accounts", "/api/social/media", "/api/social/jobs", "/api/social/analytics"]) {
+    assert.equal((await worker.fetch(request(path), env)).status, 200, path);
+  }
+  assert.deepEqual((await json(await worker.fetch(request("/api/social/analytics/sync", { method: "POST" }), env))).synced, []);
+  assert.equal((await worker.fetch(request("/api/social/analytics/recommendations", { method: "POST" }), { ...env, AI: { run() {} } })).status, 409);
+  assert.equal((await worker.fetch(request("/api/social/jobs/job-1/retry", { method: "POST" }), env)).status, 409);
+  assert.equal((await worker.fetch(request("/api/social/accounts/account-1", { method: "DELETE" }), env)).status, 200);
+  const download = await worker.fetch(request("/api/social/media/media-1/download"), env);
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get("content-disposition"), 'attachment; filename="A story.mp4"');
+  assert.equal((await worker.fetch(request("/api/social/media/media-1", { method: "DELETE" }), env)).status, 200);
+  assert.equal((await worker.fetch(request("/api/social/callback?provider=youtube&state=invalid&code=unused"), { DB: { prepare() { const statement = { async first() { return null; } }; return { ...statement, bind() { return statement; } }; } } })).status, 400);
+});
+
+test("scheduled publishing handler is registered and tolerates an empty due queue", async () => {
+  const tasks = [];
+  worker.scheduled({}, { DB: { prepare() { return { bind() { return { async all() { return { results: [] }; } }; } }; } } }, { waitUntil(task) { tasks.push(task); } });
+  assert.equal(tasks.length, 1);
+  await Promise.all(tasks);
+});
+
 test("built frontend assets are served through the Worker assets binding", async () => {
   const env = { ASSETS: { async fetch(request) { return new Response(`asset:${new URL(request.url).pathname}`, { headers: { "Content-Type": "text/javascript" } }); } } };
   const response = await worker.fetch(request("/assets/studio.js"), env);
