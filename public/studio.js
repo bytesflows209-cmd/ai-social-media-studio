@@ -335,3 +335,129 @@ $("form").addEventListener("submit", async (event) => {
   }
 });
 renderLibrary();
+
+function socialStatus(message, kind = "") {
+  $("socialStatus").textContent = message; $("socialStatus").className = `status ${kind}`;
+}
+function analyticsStatus(message, kind = "") {
+  $("analyticsStatus").textContent = message; $("analyticsStatus").className = `status ${kind}`;
+}
+async function socialRequest(path, options = {}) {
+  const response = await fetch(path, { ...options, headers: { Authorization: `Bearer ${$("token").value}`, ...(options.body instanceof Blob ? { "Content-Type": options.body.type || "application/octet-stream" } : {}), ...(options.headers || {}) } });
+  if (!response.ok) { let message = `Request failed (${response.status})`; try { message = (await response.json()).error || message; } catch { /* download response */ } throw new Error(message); }
+  return response;
+}
+async function connectSocial(provider) {
+  if (!$("token").value) { socialStatus("Enter the Worker API token first.", "error"); return; }
+  const popup = window.open("about:blank", "studio-oauth", "popup,width=620,height=740");
+  if (!popup) { socialStatus("Allow popups for this site, then connect again.", "error"); return; }
+  socialStatus(`Starting ${provider} authorization…`);
+  try {
+    const response = await socialRequest("/api/social/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider }) });
+    const data = await response.json(); popup.location.href = data.authorization_url;
+    socialStatus("Complete consent in the provider window. Refresh accounts after it closes.");
+  } catch (error) { popup.close(); socialStatus(error.message, "error"); }
+}
+function triggerDownload(url, name) { const link = document.createElement("a"); link.href = url; link.download = name; link.click(); }
+async function loadSocialData() {
+  if (!$("token").value) return;
+  try {
+    const [accountsResponse, mediaResponse, jobsResponse] = await Promise.all([
+      socialRequest("/api/social/accounts"), socialRequest("/api/social/media"), socialRequest("/api/social/jobs"),
+    ]);
+    const [accountsData, mediaData, jobsData] = await Promise.all([accountsResponse.json(), mediaResponse.json(), jobsResponse.json()]);
+    const accountHost = $("accounts"); accountHost.replaceChildren();
+    const select = $("publishAccount"); select.replaceChildren();
+    for (const account of accountsData.accounts) {
+      const option = document.createElement("option"); option.value = account.id; option.dataset.provider = account.provider; option.textContent = `${account.provider} · ${account.display_name}`; select.append(option);
+      const row = document.createElement("div"); row.className = "status-row";
+      const label = document.createElement("span"); label.textContent = `${account.provider} · ${account.display_name} `; row.append(label);
+      const disconnect = document.createElement("button"); disconnect.className = "danger"; disconnect.textContent = "Disconnect";
+      disconnect.addEventListener("click", async () => { try { await socialRequest(`/api/social/accounts/${encodeURIComponent(account.id)}`, { method: "DELETE" }); await loadSocialData(); socialStatus("Account disconnected.", "success"); } catch (error) { socialStatus(error.message, "error"); } }); row.append(disconnect); accountHost.append(row);
+    }
+    if (!accountsData.accounts.length) accountHost.textContent = "No connected accounts.";
+    const mediaSelect = $("publishMedia"); mediaSelect.replaceChildren(); const mediaHost = $("cloudMedia"); mediaHost.replaceChildren();
+    for (const media of mediaData.media) {
+      const option = document.createElement("option"); option.value = media.id; option.textContent = `${media.title} · ${(media.size_bytes / 1048576).toFixed(1)} MB`; mediaSelect.append(option);
+      const row = document.createElement("div"); row.className = "status-row";
+      const label = document.createElement("span"); label.textContent = `${media.title} · ${(media.size_bytes / 1048576).toFixed(1)} MB `; row.append(label);
+      const download = document.createElement("button"); download.className = "secondary"; download.textContent = "Download"; download.addEventListener("click", async () => { try { const res = await socialRequest(`/api/social/media/${media.id}/download`); triggerDownload(URL.createObjectURL(await res.blob()), `${media.title}.mp4`); } catch (error) { socialStatus(error.message, "error"); } }); row.append(download);
+      const remove = document.createElement("button"); remove.className = "danger"; remove.textContent = "Delete"; remove.addEventListener("click", async () => { try { await socialRequest(`/api/social/media/${media.id}`, { method: "DELETE" }); await loadSocialData(); } catch (error) { socialStatus(error.message, "error"); } }); row.append(remove); mediaHost.append(row);
+    }
+    if (!mediaData.media.length) mediaHost.textContent = "No cloud videos saved yet.";
+    const history = $("jobHistory"); history.replaceChildren();
+    for (const job of jobsData.jobs) {
+      const row = document.createElement("div"); row.className = "status-row";
+      const progress = job.upload_progress === null ? "" : ` · ${job.upload_progress}% uploaded`;
+      const label = document.createElement("p"); label.textContent = `${job.title} · ${job.provider} · ${job.account_name} · ${job.status}${progress}${job.error ? ` · ${job.error}` : ""}`; row.append(label);
+      if (job.status === "failed") { const retry = document.createElement("button"); retry.className = "secondary"; retry.textContent = "Retry"; retry.addEventListener("click", async () => { try { await socialRequest(`/api/social/jobs/${job.id}/retry`, { method: "POST" }); await loadSocialData(); } catch (error) { socialStatus(error.message, "error"); } }); row.append(retry); }
+      history.append(row);
+    }
+    socialStatus("Accounts, cloud media and publishing status loaded.", "success");
+  } catch (error) { socialStatus(error.message, "error"); }
+}
+function uploadBlob(blob, title) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest(); xhr.open("POST", "/api/social/media");
+    xhr.setRequestHeader("Authorization", `Bearer ${$("token").value}`); xhr.setRequestHeader("Content-Type", "video/mp4"); xhr.setRequestHeader("X-Media-Title", title.slice(0, 180));
+    $("uploadProgress").classList.remove("hidden"); $("uploadProgress").value = 0;
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) $("uploadProgress").value = Math.round(100 * event.loaded / event.total); };
+    xhr.onerror = () => reject(new Error("Cloud media upload network error."));
+    xhr.onload = () => {
+      let data = {}; try { data = JSON.parse(xhr.responseText); } catch { /* safe fallback below */ }
+      if (xhr.status < 200 || xhr.status >= 300 || !data.ok) reject(new Error(data.error || `Upload failed (${xhr.status}).`));
+      else resolve(data.media);
+    };
+    xhr.send(blob);
+  });
+}
+$("connectYoutube").addEventListener("click", () => connectSocial("youtube"));
+$("connectMeta").addEventListener("click", () => connectSocial("instagram"));
+$("refreshSocial").addEventListener("click", loadSocialData);
+$("token").addEventListener("change", loadSocialData);
+$("uploadCurrent").addEventListener("click", async () => {
+  if (!activeRecord?.video) { socialStatus("Generate or open a project with an MP4 first.", "error"); return; }
+  try {
+    const media = await uploadBlob(activeRecord.video, activeRecord.title || "Roblox story");
+    activeRecord.remoteMediaId = media.id; activeRecord.updatedAt = Date.now(); await persistQuietly(activeRecord);
+    socialStatus("MP4 saved to your Cloudflare media library.", "success"); await loadSocialData(); $("publishMedia").value = media.id;
+  } catch (error) { socialStatus(error.message, "error"); }
+});
+$("publishForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); const account = $("publishAccount").selectedOptions[0];
+  if (!account) { socialStatus("Connect an account first.", "error"); return; }
+  const localTime = $("publishAt").value; const body = { provider: account.dataset.provider, account_id: account.value, media_id: $("publishMedia").value, title: $("publishTitle").value, description: $("publishDescription").value };
+  if (localTime) body.scheduled_at = new Date(localTime).toISOString();
+  try {
+    const response = await socialRequest("/api/social/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await response.json(); socialStatus(`Publishing job ${data.job.id} queued. The Worker scheduler checks every five minutes.`, "success"); await loadSocialData();
+  } catch (error) { socialStatus(error.message, "error"); }
+});
+$("syncAnalytics").addEventListener("click", async () => {
+  analyticsStatus("Requesting latest metrics from connected platforms…");
+  try {
+    await socialRequest("/api/social/analytics/sync", { method: "POST" });
+    const response = await socialRequest("/api/social/analytics"); const data = await response.json(); const host = $("analytics"); host.replaceChildren();
+    const rows = data.analytics || [];
+    const comparable = rows.filter((row) => Number.isFinite(Number(row.views)) && Number(row.views) > 0);
+    if (comparable.length) {
+      const strongest = [...comparable].sort((a, b) => Number(b.views) - Number(a.views))[0];
+      const rates = comparable.map((row) => ({ ...row, rate: ((Number(row.likes || 0) + Number(row.comments || 0) + Number(row.shares || 0) + Number(row.saves || 0)) / Number(row.views)) }));
+      const bestRate = rates.sort((a, b) => b.rate - a.rate)[0];
+      const comparison = document.createElement("p"); comparison.className = "hint";
+      comparison.textContent = `Highest views: ${strongest.title} (${strongest.views}). Highest available engagement per view: ${bestRate.title} (${(bestRate.rate * 100).toFixed(1)}%).`;
+      host.append(comparison);
+    }
+    for (const row of rows) {
+      const item = document.createElement("p"); item.className = "status-row";
+      item.textContent = `${row.provider} · ${row.title} · Views ${row.views ?? "unavailable"} · Likes ${row.likes ?? "unavailable"} · Comments ${row.comments ?? "unavailable"} · Shares ${row.shares ?? "unavailable"}`; host.append(item);
+    }
+    if (!rows.length) host.textContent = "No published platform metrics are available yet.";
+    analyticsStatus("Analytics refreshed from provider APIs.", "success");
+  } catch (error) { analyticsStatus(error.message, "error"); }
+});
+$("getRecommendations").addEventListener("click", async () => {
+  analyticsStatus("Preparing recommendations from saved provider metrics…");
+  try { const response = await socialRequest("/api/social/analytics/recommendations", { method: "POST" }); const data = await response.json(); $("recommendations").textContent = data.recommendations; analyticsStatus("Recommendation generated from saved metrics.", "success"); }
+  catch (error) { analyticsStatus(error.message, "error"); }
+});
