@@ -1,11 +1,12 @@
 {
   "name": "ai-social-media-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "node test/api.test.js"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
