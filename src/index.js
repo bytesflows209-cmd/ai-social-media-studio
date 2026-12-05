@@ -144,6 +144,8 @@ export default {
       if (request.method !== "GET" && request.method !== "HEAD") response = jsonError("Use GET for the web interface.", 405);
       else if (env.ASSETS) response = await env.ASSETS.fetch(request);
       else response = new Response(request.method === "HEAD" ? null : HTML, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } });
+    } else if (env.ASSETS && (request.method === "GET" || request.method === "HEAD") && !url.pathname.startsWith("/api/")) {
+      response = await env.ASSETS.fetch(request);
     } else if (["/api/story", "/api/scene-image", "/api/speech"].includes(url.pathname)) {
       if (request.method !== "POST") response = jsonError("Use POST with a JSON body.", 405);
       else if (!env.APP_API_TOKEN) response = jsonError("Server setup incomplete: APP_API_TOKEN secret is not configured.", 503);
