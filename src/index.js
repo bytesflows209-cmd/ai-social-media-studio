@@ -58,9 +58,11 @@ function aiError(error, kind) {
 async function generateStory(body, env) {
   const idea = typeof body.idea === "string" ? body.idea.trim() : "";
   const audience = typeof body.audience === "string" ? body.audience.trim() : "general Roblox fans";
+  const language = typeof body.language === "string" ? body.language.trim() : "English";
   const requestedDuration = body.duration_seconds === undefined ? 45 : Number(body.duration_seconds);
   if (!idea || idea.length > 1500) return jsonError("Provide an idea between 1 and 1500 characters.");
   if (audience.length > 120) return jsonError("Audience must be 120 characters or fewer.");
+  if (!language || language.length > 40) return jsonError("Language must be between 1 and 40 characters.");
   if (!Number.isInteger(requestedDuration) || requestedDuration < 20 || requestedDuration > 90) {
     return jsonError("duration_seconds must be a whole number between 20 and 90.");
   }
@@ -75,7 +77,7 @@ async function generateStory(body, env) {
           'Use this structure: {"title":"...","hook":"...","duration_seconds":45,"scenes":[{"scene":1,"visual":"...","voiceover":"...","on_screen_text":"...","duration_seconds":5}],"ending":"...","caption":"...","hashtags":["..."]}',
           "Make the first two seconds attention-grabbing. Keep scene visuals practical for Roblox-style gameplay or animation. Do not claim a story is based on a real event."
         ].join(" ") },
-        { role: "user", content: `Story idea: ${idea}\nTarget audience: ${audience || "general Roblox fans"}\nTarget duration: ${requestedDuration} seconds. Create a complete scene-by-scene short video script.` }
+        { role: "user", content: `Story idea: ${idea}\nTarget audience: ${audience || "general Roblox fans"}\nWrite all story text in: ${language}\nTarget duration: ${requestedDuration} seconds. Create a complete scene-by-scene short video script.` }
       ], max_tokens: 1800, temperature: 0.8
     });
     const content = result?.choices?.[0]?.message?.content ?? result?.response;
@@ -116,23 +118,42 @@ async function generateImage(body, env) {
   }
 }
 
+async function generateSpeech(body, env) {
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  const speaker = typeof body.speaker === "string" ? body.speaker : "athena";
+  const speakers = new Set(["angus", "asteria", "arcas", "orion", "orpheus", "athena", "luna", "zeus", "perseus", "helios", "hera", "stella"]);
+  if (!text || text.length > 5000) return jsonError("Provide narration between 1 and 5000 characters.");
+  if (!speakers.has(speaker)) return jsonError("Choose a supported narration voice.");
+  if (!env.AI?.run) return jsonError("Server setup incomplete: Workers AI binding is unavailable.", 503);
+  try {
+    const response = await env.AI.run("@cf/deepgram/aura-1", { text, speaker, encoding: "mp3" }, { returnRawResponse: true });
+    if (!(response instanceof Response) || !response.body) return jsonError("The speech model returned no audio. Try again later.", 502);
+    return new Response(response.body, { headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-Audio-Model": "@cf/deepgram/aura-1" } });
+  } catch (error) {
+    return aiError(error, "Speech");
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     let response;
     if (url.pathname === "/health") {
-      response = Response.json({ ok: true, service: "ai-social-media-studio", status: "story-and-image-generation", configured: { apiToken: Boolean(env.APP_API_TOKEN), workersAI: Boolean(env.AI?.run) }, endpoints: ["/health", "/api/story", "/api/scene-image"] });
+      response = Response.json({ ok: true, service: "ai-social-media-studio", status: "story-image-and-speech-generation", configured: { apiToken: Boolean(env.APP_API_TOKEN), workersAI: Boolean(env.AI?.run), assets: Boolean(env.ASSETS) }, endpoints: ["/health", "/api/story", "/api/scene-image", "/api/speech"] });
     } else if (url.pathname === "/" || url.pathname === "/index.html") {
       if (request.method !== "GET" && request.method !== "HEAD") response = jsonError("Use GET for the web interface.", 405);
+      else if (env.ASSETS) response = await env.ASSETS.fetch(request);
       else response = new Response(request.method === "HEAD" ? null : HTML, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" } });
-    } else if (url.pathname === "/api/story" || url.pathname === "/api/scene-image") {
+    } else if (["/api/story", "/api/scene-image", "/api/speech"].includes(url.pathname)) {
       if (request.method !== "POST") response = jsonError("Use POST with a JSON body.", 405);
       else if (!env.APP_API_TOKEN) response = jsonError("Server setup incomplete: APP_API_TOKEN secret is not configured.", 503);
       else if (!isAuthorized(request, env)) response = jsonError("Unauthorized.", 401);
       else {
         const parsed = await readJson(request);
         if (parsed.error) response = jsonError(parsed.error, parsed.status);
-        else response = url.pathname === "/api/story" ? await generateStory(parsed.value, env) : await generateImage(parsed.value, env);
+        else if (url.pathname === "/api/story") response = await generateStory(parsed.value, env);
+        else if (url.pathname === "/api/scene-image") response = await generateImage(parsed.value, env);
+        else response = await generateSpeech(parsed.value, env);
       }
     } else response = jsonError("Not found.", 404);
     return withCors(response, request);
