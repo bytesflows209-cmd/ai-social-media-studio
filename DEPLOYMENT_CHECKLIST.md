@@ -83,7 +83,7 @@ Add these exact strings to the Google OAuth authorized redirect URI and Meta Val
 
 ## Verification completed locally
 
-- `npm test`: passed before route coverage was expanded; rerun after this checklist change.
+- `npm test`: 22 tests passed, including the added social route and scheduled-handler coverage.
 - `npm run build`: passed.
 - `npm run deploy -- --dry-run`: passed as a local bundle/config dry run. Wrangler reported the configured bindings, including the placeholder D1 ID. This does not validate remote resources, secrets, OAuth, or live publishing.
 - Local D1 migrations: Wrangler reported no migrations to apply.
