@@ -36,6 +36,22 @@ test("story API validates JSON and fields before calling AI", async () => {
   assert.equal(calls, 0);
 });
 
+test("generation APIs enforce the request size limit and reject non-object JSON", async () => {
+  const env = { APP_API_TOKEN: token, AI: { async run() { assert.fail("AI must not run for invalid requests"); } } };
+  const tooLarge = await worker.fetch(request("/api/story", { method: "POST", body: { idea: "valid", padding: "x".repeat(12_100) } }), env);
+  assert.equal(tooLarge.status, 413);
+  const arrayBody = await worker.fetch(request("/api/story", { method: "POST", body: [] }), env);
+  assert.equal(arrayBody.status, 400);
+});
+
+test("story API rejects out-of-range duration and oversized audience", async () => {
+  const env = { APP_API_TOKEN: token, AI: { async run() { assert.fail("AI must not run for invalid story fields"); } } };
+  const duration = await worker.fetch(request("/api/story", { method: "POST", body: { idea: "An obby", duration_seconds: 120 } }), env);
+  assert.equal(duration.status, 400);
+  const audience = await worker.fetch(request("/api/story", { method: "POST", body: { idea: "An obby", audience: "x".repeat(121) } }), env);
+  assert.equal(audience.status, 400);
+});
+
 test("story API generates parsed scene script through Workers AI", async () => {
   let seenModel;
   const script = { title: "Moon Door", scenes: [{ scene: 1, visual: "Door opens", voiceover: "Whoa" }] };
@@ -82,4 +98,13 @@ test("unknown paths return JSON 404", async () => {
   const response = await worker.fetch(request("/missing"), {});
   assert.equal(response.status, 404);
   assert.equal((await json(response)).ok, false);
+});
+
+test("CORS only allows the same origin and local development origins", async () => {
+  const sameOrigin = await worker.fetch(request("/health", { headers: { Origin: "https://studio.example" } }), {});
+  assert.equal(sameOrigin.headers.get("access-control-allow-origin"), "https://studio.example");
+  const local = await worker.fetch(request("/health", { headers: { Origin: "http://localhost:8787" } }), {});
+  assert.equal(local.headers.get("access-control-allow-origin"), "http://localhost:8787");
+  const attacker = await worker.fetch(request("/health", { headers: { Origin: "https://attacker.example" } }), {});
+  assert.equal(attacker.headers.has("access-control-allow-origin"), false);
 });
