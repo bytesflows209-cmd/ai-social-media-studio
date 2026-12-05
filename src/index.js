@@ -1,3 +1,5 @@
+import { handleSocial, scheduledSocial } from "./social.js";
+
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 const MAX_BODY_BYTES = 12_000;
@@ -139,7 +141,7 @@ export default {
     const url = new URL(request.url);
     let response;
     if (url.pathname === "/health") {
-      response = Response.json({ ok: true, service: "ai-social-media-studio", status: "story-image-and-speech-generation", configured: { apiToken: Boolean(env.APP_API_TOKEN), workersAI: Boolean(env.AI?.run), assets: Boolean(env.ASSETS) }, endpoints: ["/health", "/api/story", "/api/scene-image", "/api/speech"] });
+      response = Response.json({ ok: true, service: "ai-social-media-studio", status: "content-production-and-social-publishing", configured: { apiToken: Boolean(env.APP_API_TOKEN), workersAI: Boolean(env.AI?.run), assets: Boolean(env.ASSETS), database: Boolean(env.DB?.prepare), mediaStorage: Boolean(env.MEDIA?.put) }, endpoints: ["/health", "/api/story", "/api/scene-image", "/api/speech", "/api/social/*"] });
     } else if (url.pathname === "/" || url.pathname === "/index.html") {
       if (request.method !== "GET" && request.method !== "HEAD") response = jsonError("Use GET for the web interface.", 405);
       else if (env.ASSETS) response = await env.ASSETS.fetch(request);
@@ -157,9 +159,13 @@ export default {
         else if (url.pathname === "/api/scene-image") response = await generateImage(parsed.value, env);
         else response = await generateSpeech(parsed.value, env);
       }
-    } else response = jsonError("Not found.", 404);
+    } else if (url.pathname.startsWith("/api/social/")) response = await handleSocial(request, env);
+    else response = jsonError("Not found.", 404);
     return withCors(response, request);
-  }
+  },
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(scheduledSocial(env));
+  },
 };
 
 const HTML = `<!doctype html>
