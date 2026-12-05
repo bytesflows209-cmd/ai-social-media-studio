@@ -1,1 +1,9 @@
 APP_API_TOKEN=replace-with-a-long-random-local-token
+TOKEN_ENCRYPTION_KEY=generate-with-openssl-rand-hex-32
+# Optional; required for Meta to fetch videos for Instagram Reels.
+MEDIA_PUBLIC_URL=https://your-public-r2-domain.example
+# Configure the OAuth app values after creating provider developer apps.
+YOUTUBE_CLIENT_ID=your-google-oauth-client-id
+YOUTUBE_CLIENT_SECRET=your-google-oauth-client-secret
+META_APP_ID=your-meta-app-id
+META_APP_SECRET=your-meta-app-secret
